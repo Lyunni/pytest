@@ -7,6 +7,11 @@ c = 3e8;                % 光速 (m/s)
 fc = 10e6;              % 载频 (Hz),可更改
 lambda = c/fc;          % 工作波长 (m)
 
+% ===== 阵元模型:自由空间中的理想细线半波振子 =====
+% 各振子中心位于 xoy 阵列平面,振子轴均沿 x 方向,总长 lambda/2。
+% 总场方向图 = 阵因子 × 单振子场方向图,不计互耦、地面和极化失配。
+% 两个因子各自的最大值均以 1 为基准,保留偏离振子最大辐射方向的扫描损失。
+
 theta = 0;              % 波束指向俯仰角(相对+z轴),可更改,范围 0~pi
 phi = 0;                % 波束指向方位角(相对+x轴),可更改,范围 0~2pi
 theta_0 = 0;            % 输入信号到达方向俯仰角,可更改
@@ -19,18 +24,20 @@ N = K * (fs/fc);        % 采样点数(整周期数 -> FFT 无泄漏)
 t = (0:N-1)/fs;         % 时间轴
 
 % ===== 阵列参数(可更改) =====
-array_m = 8;           % x 向阵元数,可更改
-array_n = 8;            % y 向阵元数,可更改
-array_dx = 12.8;        % x 向阵元间距 (m),可更改
-array_dy = 12.8;        % y 向阵元间距 (m),可更改
+array_m = 7;            % x 向阵元数,可更改
+array_n = 7;            % y 向阵元数,可更改
+array_dx = lambda/2;        % x 向阵元间距 (m),可更改
+array_dy = lambda/2;        % y 向阵元间距 (m),可更改
 
 % ===== 输入信号:参考阵元(0,0)收到的复载波 =====
 omega = 2*pi*fc;        % 载波角频率
 x_in = exp(1j*omega*t); % 复指数载波,幅度为 1
 
-% ===== 波束形成:归一化阵列增益 =====
-G = DBF_gain_2d(fc, theta, phi, array_m, array_n, array_dx, array_dy, theta_0, phi_0, x_in);
-fprintf('归一化阵列增益 G = %.6f\n', G);
+% ===== 波束形成:归一化总场增益 =====
+G_array = DBF_gain_2d(fc, theta, phi, array_m, array_n, array_dx, array_dy, theta_0, phi_0, x_in);
+G_element = half_wave_dipole_x(theta_0, phi_0);
+G = G_array * G_element;
+fprintf('归一化总场增益 G = %.6f (阵因子 %.6f, 振子因子 %.6f)\n', G, G_array, G_element);
 
 % ===== 二维方向图:固定波束指向(theta,phi),扫描信号来向(theta_0,phi_0) =====
 theta_scan_deg = 0:1:90;        % 俯仰角扫描范围(°),可更改
@@ -47,6 +54,10 @@ for ii = 1:numel(theta_scan)
             array_dx, array_dy, THETA_SCAN(jj,ii), PHI_SCAN(jj,ii), x_in);
     end
 end
+
+% 单元响应在 DBF 归一化后相乘,避免被 DBF_gain_2d 的输入幅度归一化抵消。
+element_pattern = half_wave_dipole_x(THETA_SCAN, PHI_SCAN);
+G_pattern = G_pattern .* element_pattern;
 
 floor_dB = -60;
 G_pattern_dB = 20*log10(max(G_pattern, 10^(floor_dB/20)));
@@ -91,7 +102,7 @@ grid on;
 xlabel('x');
 ylabel('y');
 zlabel('z');
-title(sprintf('三维波束方向图 %d×%d 阵元, 指向 (θ=%.1f°, φ=%.1f°)', array_m, array_n, theta*180/pi, phi*180/pi));
+title(sprintf('三维总方向图 (x 向半波振子) %d×%d 阵元, 指向 (θ=%.1f°, φ=%.1f°)', array_m, array_n, theta*180/pi, phi*180/pi));
 view(120, 25);                  % 方位角 120°,仰角 25°
 
 % 颜色条显示 dB
@@ -111,9 +122,9 @@ plot(theta_scan_deg, G_pattern_dB(idx_phi90, :),  'LineWidth', 1.5);
 plot(theta_scan_deg, G_pattern_dB(idx_phi180, :), 'LineWidth', 1.5);
 plot(theta_scan_deg, G_pattern_dB(idx_phi270, :), 'LineWidth', 1.5);
 xlabel('入射俯仰角 \theta_0 (°)');
-ylabel('归一化增益 (dB)');
+ylabel('归一化总场增益 (dB)');
 legend('\phi_0=0°', '\phi_0=90°', '\phi_0=180°', '\phi_0=270°', 'Location', 'best');
-title('方向图主切面');
+title('总方向图主切面 (x 向半波振子)');
 grid on;
 ylim([floor_dB 0.5]);
 print(h3, '-dpng', '-r200', fullfile(fileparts(mfilename('fullpath')), 'DBF_2d_pattern_cuts.png'));
@@ -147,6 +158,7 @@ for jj = 1:numel(az_axis_deg)
     G_cut_az(jj) = DBF_gain_2d(fc, theta, phi, array_m, array_n, ...
         array_dx, array_dy, theta_az(jj), phi_az(jj), x_in);
 end
+G_cut_az = G_cut_az .* half_wave_dipole_x(theta_az, phi_az);
 G_cut_az_dB = 20*log10(max(G_cut_az, 10^(floor_dB/20)));
 
 h4 = figure('Name', 'Azimuth Principal Plane Pattern', 'NumberTitle', 'off');
@@ -157,7 +169,7 @@ else
     xline(0, '--r', '波束指向');
 end
 xlabel(az_xlabel);
-ylabel('归一化增益 (dB)');
+ylabel('归一化总场增益 (dB)');
 title(az_title);
 grid on; ylim([floor_dB 0.5]); xlim([az_axis_deg(1) az_axis_deg(end)]);
 print(h4, '-dpng', '-r200', fullfile(fileparts(mfilename('fullpath')), 'DBF_2d_pattern_az_plane.png'));
@@ -169,7 +181,7 @@ print(h4, '-dpng', '-r200', fullfile(fileparts(mfilename('fullpath')), 'DBF_2d_p
 % 为中心的带符号偏角扫描;切点用方向余弦表示,天顶/端射/下半球自动覆盖,
 % 无退化分支。逐取向用 hpbw 求 3dB 宽度(见 hpbw.m)后取最大值/最小值。
 % 理论值沿完全相同的切点用闭式阵因子 |sin(M·u/2)/(M·sin(u/2))| 的 x/y 向
-% 乘积计算,u→0 处 0/0 取极限 1(与 1D 版 abs(u)<1e-9 处理一致)。
+% 乘积再乘 x 向半波振子场方向图,u→0 处阵因子的 0/0 取极限 1。
 % 前提:单主瓣(无栅瓣);扫描窗宽按 1/cos(theta) 自适应加宽以覆盖端射展宽。
 % 注意:终端输出不做 TeX 解释,希腊字母直接写 Unicode 字符。
 
@@ -200,6 +212,7 @@ for kk = 1:numel(psi_scan_deg)
         G_cut(ii) = DBF_gain_2d(fc, theta, phi, array_m, array_n, ...
             array_dx, array_dy, theta_cut(ii), phi_cut(ii), x_in);
     end
+    G_cut = G_cut .* half_wave_dipole_x(theta_cut, phi_cut);
     G_cut_dB = 20*log10(max(G_cut, 10^(floor_dB/20)));
 
     % 理论:闭式阵因子,方向余弦差直接给出残差相位斜率
@@ -209,9 +222,10 @@ for kk = 1:numel(psi_scan_deg)
     AFy = abs(sin(array_n*uy/2) ./ (array_n*sin(uy/2)));
     AFx(abs(ux) < 1e-9) = 1;
     AFy(abs(uy) < 1e-9) = 1;
-    AF_dB = 20*log10(max(AFx .* AFy, 10^(floor_dB/20)));
+    total_theory = AFx .* AFy .* half_wave_dipole_x(theta_cut, phi_cut);
+    AF_dB = 20*log10(max(total_theory, 10^(floor_dB/20)));
 
-    % 峰值固定在偏角 0(波束指向)处,hpbw 直接求该取向的 3dB 宽度
+    % 振子因子可能使峰值偏离波束指向;hpbw 以各切面的实际峰值求 3dB 宽度。
     bw_sim(kk) = hpbw(G_cut_dB, alpha_deg);
     bw_theory(kk) = hpbw(AF_dB, alpha_deg);
 end
@@ -235,4 +249,3 @@ fprintf('偏差:     %+.2f°/%+.2f° (%.2f%%/%.2f%%)\n', ...
     bw_sim_max - bw_th_max, bw_sim_min - bw_th_min, ...
     abs(bw_sim_max - bw_th_max)/abs(bw_th_max)*100, ...
     abs(bw_sim_min - bw_th_min)/abs(bw_th_min)*100);
-
